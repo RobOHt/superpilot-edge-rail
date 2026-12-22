@@ -323,6 +323,12 @@ a:focus-visible,
   border-color: var(--cyan-border);
 }
 
+@media (max-width: 1420px) {
+  .tab-btn-badge {
+    display: none;
+  }
+}
+
 /* ==================== Main Content ==================== */
 
 .main-content {
