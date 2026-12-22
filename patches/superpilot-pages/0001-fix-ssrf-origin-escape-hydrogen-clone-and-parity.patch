@@ -1,0 +1,137 @@
+diff --git a/README.md b/README.md
+index 214a5ce..88c0cac 100644
+--- a/README.md
++++ b/README.md
+@@ -56,7 +56,7 @@ app.get('/sitemap-pages.xml', superpilot.proxyTo('/sitemap.xml'));
+ app.use('/landing', superpilot.proxy);
+ ```
+ 
+-Add `assets.pages.superpilot.net` to the `img-src`, `script-src`, `style-src` and `font-src`
++Add both `assets.pages.superpilot.net` and `assets.pages.superpilot.ai` to the `img-src`, `script-src`, `style-src` and `font-src`
+ directives of your Content Security Policy.
+ 
+ **Storefront Next:** in `src/server/middleware-registry.ts`, which runs before the storefront's
+diff --git a/src/cli/test-proxy.ts b/src/cli/test-proxy.ts
+index ff32f48..fc4c95f 100644
+--- a/src/cli/test-proxy.ts
++++ b/src/cli/test-proxy.ts
+@@ -76,7 +76,11 @@ function startServer(config: ProxyTestConfig): void {
+   const app = express();
+ 
+   process.env.SUPERPILOT_ORIGIN = origin || process.env.SUPERPILOT_ORIGIN;
+-  const superpilot = createExpressProxy({ origin });
++  const parsedTimeout = process.env.SUPERPILOT_REQUEST_TIMEOUT
++    ? parseInt(process.env.SUPERPILOT_REQUEST_TIMEOUT, 10)
++    : undefined;
++  const timeout = parsedTimeout && Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : undefined;
++  const superpilot = createExpressProxy({ origin, timeout });
+ 
+   if (path) {
+     console.log(`[TEST-PROXY] Mounting proxy for path: ${path}`);
+diff --git a/src/core.ts b/src/core.ts
+index 38a4741..ec81ade 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -53,6 +53,7 @@ export const BLOCKED_RESPONSE_HEADERS = [
+   'x-amz-cf-pop',
+   'x-amzn-trace-id',
+   'x-powered-by',
++  'content-location',
+ ];
+ 
+ export interface Logger {
+@@ -113,16 +114,31 @@ export class ProxyError extends Error {
+  * against the trusted origin.
+  */
+ export function buildProxyUrl(remotePath: string, origin: string): string {
+-  const parsed = new URL(remotePath, 'http://n');
+-  return new URL(parsed.pathname + parsed.search, origin).href;
++  const trusted = new URL(assertHttpsOrigin(origin));
++  const sanitized = remotePath.replace(/\\/g, '/');
++  const parsed = new URL(sanitized, 'http://n');
++  const safePath = parsed.pathname.replace(/^\/+/, '/');
++  const target = new URL(trusted.origin);
++  target.pathname = safePath;
++  target.search = parsed.search;
++  if (target.origin !== trusted.origin) {
++    throw new Error(`Resolved proxy URL escaped trusted origin: ${trusted.origin}`);
++  }
++  return target.href;
+ }
+ 
+-/** Validate (but do not resolve) an origin. Throws on a non-https value. */
++/** Validate and normalize an HTTPS origin. Throws on invalid or non-https values. */
+ export function assertHttpsOrigin(origin: string): string {
+-  if (!origin.startsWith('https://')) {
+-    throw new Error('SUPERPILOT_ORIGIN must be an https:// URL');
++  let parsed: URL;
++  try {
++    parsed = new URL(origin);
++  } catch {
++    throw new Error('SUPERPILOT_ORIGIN must be a valid https:// URL');
++  }
++  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
++    throw new Error('SUPERPILOT_ORIGIN must be an https:// URL without credentials');
+   }
+-  return origin;
++  return parsed.origin;
+ }
+ 
+ /** Fully-resolved config the core needs to perform one upstream fetch. */
+diff --git a/src/fetch.ts b/src/fetch.ts
+index 4746135..d52aea4 100644
+--- a/src/fetch.ts
++++ b/src/fetch.ts
+@@ -262,11 +262,13 @@ export function withSuperpilotPages<Env extends SuperpilotEnv = SuperpilotEnv, C
+   return {
+     async fetch(request: Request, env: Env, executionContext: Ctx): Promise<Response> {
+       const sp = createSuperpilotProxy(config, env);
+-      // Proxying reads the request body; on a matched-but-failed upstream the
+-      // outcome is `null` and we fall through to the wrapped server. Hand the
+-      // proxy a clone for bodied requests so the original body stays unconsumed
+-      // and readable by the fallback.
+-      const proxied = await sp.handle(request.body !== null ? request.clone() : request);
++      const target = sp.resolveTarget(new URL(request.url));
++      if (target === null) {
++        return server.fetch(request, env, executionContext);
++      }
++      // Only clone bodied requests once we know the path is Superpilot-bound, so
++      // non-Superpilot POST traffic (/cart, checkout, GraphQL) never tees its stream.
++      const proxied = await sp.proxy(request.body !== null ? request.clone() : request, target);
+       if (proxied) return proxied;
+       return server.fetch(request, env, executionContext);
+     },
+diff --git a/src/index.ts b/src/index.ts
+index d30c871..b836d31 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -192,10 +192,10 @@ function createProxyCore<TReq, TRes>(
+     requestHeaders: config.requestHeaders,
+     logger: config.logger,
+     fetch: config.fetch ?? globalThis.fetch.bind(globalThis),
+-    // Node entries auto-follow redirects and treat any other non-2xx as an error; `onError` decides
+-    // whether a 404 or 410 falls through.
+-    redirect: 'follow',
+-    allowRedirects: false,
++    // Match @superpilot/pages/fetch: pass canonical 3xx redirects through to the shopper instead
++    // of silently following them across hosts and serving a redirect target as HTTP 200.
++    redirect: 'manual',
++    allowRedirects: true,
+   };
+ 
+   async function proxyRequest(params: { req: TReq; res: TRes; next: (err?: Error) => void; targetPath?: string }): Promise<void> {
+@@ -203,7 +203,13 @@ function createProxyCore<TReq, TRes>(
+ 
+     const body = requestAdapter.getBody({ req });
+     const outcome = await performProxyFetch(cfg, {
+-      path: targetPath || requestAdapter.getUrl({ req }),
++      path: targetPath
++        ? (() => {
++            const rawUrl = requestAdapter.getUrl({ req });
++            const qIndex = rawUrl.indexOf('?');
++            return qIndex !== -1 && !targetPath.includes('?') ? targetPath + rawUrl.slice(qIndex) : targetPath;
++          })()
++        : requestAdapter.getUrl({ req }),
+       method: requestAdapter.getMethod({ req }),
+       getHeader: (name) => requestAdapter.getHeader({ req, name }),
+       body,

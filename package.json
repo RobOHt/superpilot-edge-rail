@@ -1,0 +1,32 @@
+{
+  "name": "superpilot-edge-rail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Edge delivery security, Salesforce B2C cartridge verifier, live storefront JSON-LD/CSP/.md auditor, MCP Proof Reader preflight, AEO readiness lab, 60-case TS/Python SHA-256 parity harness, and stdio MCP server for Superpilot Labs.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run",
+    "test:mcp": "node tests/mcp.test.mjs",
+    "parity": "node scripts/run-parity.mjs",
+    "mcp": "node mcp/server.mjs",
+    "check:all": "npm run test && npm run test:mcp && npm run parity && npm run build"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  }
+}

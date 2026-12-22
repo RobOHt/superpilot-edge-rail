@@ -1,0 +1,278 @@
+diff --git a/cartridges/plugin_superpilot/cartridge/controllers/RedirectURL.js b/cartridges/plugin_superpilot/cartridge/controllers/RedirectURL.js
+index dec610b..f36276a 100644
+--- a/cartridges/plugin_superpilot/cartridge/controllers/RedirectURL.js
++++ b/cartridges/plugin_superpilot/cartridge/controllers/RedirectURL.js
+@@ -4,17 +4,17 @@ const Logger = require('dw/system/Logger');
+ const URLRedirectMgr = require('dw/web/URLRedirectMgr');
+ const server = require('server');
+ const { fetch, applyHeaders } = require('*/cartridge/scripts/superpilot/proxy');
+-const { ENABLED, CACHE_TIME, matchesPathPrefix } = require('*/cartridge/scripts/superpilot/config');
++const config = require('*/cartridge/scripts/superpilot/config');
+ 
+ const logger = Logger.getLogger('superpilot', 'superpilot.controllers.RedirectURL');
+ 
+ function SuperpilotPage(_req, _res, next) {
+-  if (!ENABLED) {
++  if (!config.ENABLED) {
+     return next();
+   }
+ 
+   const path = URLRedirectMgr.getRedirectOrigin();
+-  if (!matchesPathPrefix(path)) {
++  if (!config.matchesPathPrefix(path)) {
+     return next();
+   }
+ 
+@@ -26,8 +26,8 @@ function SuperpilotPage(_req, _res, next) {
+     const fetchResponse = fetch(path);
+     if (fetchResponse.ok) {
+       applyHeaders(response, fetchResponse.headers);
+-      if (CACHE_TIME) {
+-        response.setExpires(new Date(Date.now() + CACHE_TIME * 1000));
++      if (config.CACHE_TIME) {
++        response.setExpires(new Date(Date.now() + config.CACHE_TIME * 1000));
+       }
+       if (fetchResponse.requestId) {
+         response.setHttpHeader('X-SF-CC-Superpilot-Request-Id', fetchResponse.requestId);
+diff --git a/cartridges/plugin_superpilot/cartridge/controllers/SiteMap.js b/cartridges/plugin_superpilot/cartridge/controllers/SiteMap.js
+index 053712a..aed594b 100644
+--- a/cartridges/plugin_superpilot/cartridge/controllers/SiteMap.js
++++ b/cartridges/plugin_superpilot/cartridge/controllers/SiteMap.js
+@@ -4,18 +4,19 @@ const Logger = require('dw/system/Logger');
+ const URLRedirectMgr = require('dw/web/URLRedirectMgr');
+ const server = require('server');
+ const { fetch, applyHeaders } = require('*/cartridge/scripts/superpilot/proxy');
+-const { ENABLED, SITEMAP_SUFFIX, CACHE_TIME } = require('*/cartridge/scripts/superpilot/config');
++const config = require('*/cartridge/scripts/superpilot/config');
+ 
+ const logger = Logger.getLogger('superpilot', 'superpilot.controllers.SiteMap');
+ 
+ function SuperpilotSiteMap(_req, res, next) {
+-  if (!ENABLED) {
++  if (!config.ENABLED) {
+     return next();
+   }
+ 
+   const path = URLRedirectMgr.getRedirectOrigin();
+-  const sitemapPath = '/sitemap-' + SITEMAP_SUFFIX + '.xml';
+-  if (path.indexOf(sitemapPath) !== 0) {
++  const pathname = config.stripQuery(path);
++  const sitemapPath = '/sitemap-' + config.SITEMAP_SUFFIX + '.xml';
++  if (pathname !== sitemapPath) {
+     return next();
+   }
+ 
+@@ -28,8 +29,8 @@ function SuperpilotSiteMap(_req, res, next) {
+     if (fetchResponse.ok) {
+       response.setContentType('application/xml');
+       applyHeaders(response, fetchResponse.headers);
+-      if (CACHE_TIME) {
+-        response.setExpires(new Date(Date.now() + CACHE_TIME * 1000));
++      if (config.CACHE_TIME) {
++        response.setExpires(new Date(Date.now() + config.CACHE_TIME * 1000));
+       }
+       if (fetchResponse.requestId) {
+         response.setHttpHeader('X-SF-CC-Superpilot-Request-Id', fetchResponse.requestId);
+diff --git a/cartridges/plugin_superpilot/cartridge/scripts/superpilot/config.js b/cartridges/plugin_superpilot/cartridge/scripts/superpilot/config.js
+index 1f52d49..4c51a21 100644
+--- a/cartridges/plugin_superpilot/cartridge/scripts/superpilot/config.js
++++ b/cartridges/plugin_superpilot/cartridge/scripts/superpilot/config.js
+@@ -5,57 +5,131 @@ const Logger = require('dw/system/Logger');
+ 
+ var logger = Logger.getLogger('superpilot', 'superpilot.config');
+ 
+-// For boolean with default true, check explicitly for false
+-const site = Site.getCurrent();
+-const enabledPref = site.getCustomPreferenceValue('superpilotEnabled');
+-const isEnabled = enabledPref !== false;
+-
+-// Path prefix - can be a string or regex (prefixed with "regex:")
+-const pathPrefixRaw = site.getCustomPreferenceValue('superpilotPathPrefix');
+-const pathPrefixValue = pathPrefixRaw || '/landing';
+-const isPathPrefixRegex = pathPrefixValue.indexOf('regex:') === 0;
+-const pathPrefixPattern = isPathPrefixRegex ? pathPrefixValue.substring(6) : null;
+-
+-// Warn if value looks like a regex but missing prefix
+-if (!isPathPrefixRegex && /[\^$*+?[\]{}|()]/.test(pathPrefixValue)) {
+-  logger.warn(
+-    'Path prefix "{0}" contains regex characters but missing "regex:" prefix',
+-    pathPrefixValue
+-  );
++/**
++ * Strip query string and fragment so prefix and sitemap checks inspect only the pathname.
++ * @param {string} path - Raw request path or redirect origin.
++ * @returns {string} Pathname without query/fragment.
++ */
++function stripQuery(path) {
++  if (!path) {
++    return '';
++  }
++  var q = path.indexOf('?');
++  var h = path.indexOf('#');
++  var cut = q === -1 ? h : h === -1 ? q : Math.min(q, h);
++  return cut === -1 ? path : path.substring(0, cut);
+ }
+ 
+-var pathPrefixRegex = null;
+-if (isPathPrefixRegex) {
+-  try {
+-    pathPrefixRegex = new RegExp(pathPrefixPattern);
+-  } catch (e) {
+-    logger.error('Invalid path prefix regex: {0}, error: {1}', pathPrefixPattern, e.message);
++/**
++ * Reject dot-segment traversal before proxying a storefront path to Superpilot.
++ * @param {string} pathname - Request pathname without query string.
++ * @returns {boolean} True when pathname contains dot-traversal segments.
++ */
++function hasDotTraversal(pathname) {
++  return /(^|\/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(\/|$)/i.test(pathname) || pathname.indexOf('\\') !== -1;
++}
++
++/**
++ * Read Superpilot site preferences dynamically from the current site so multi-site jobs
++ * never reuse values cached from whichever site first required this module.
++ * @returns {Object} Current site's effective Superpilot configuration.
++ */
++function getSiteConfig() {
++  var site = Site.getCurrent();
++  var enabledPref = site.getCustomPreferenceValue('superpilotEnabled');
++  var isEnabled = enabledPref !== false;
++
++  var pathPrefixRaw = site.getCustomPreferenceValue('superpilotPathPrefix');
++  var pathPrefixValue = pathPrefixRaw || '/landing';
++  var isPathPrefixRegex = pathPrefixValue.indexOf('regex:') === 0;
++  var pathPrefixPattern = isPathPrefixRegex ? pathPrefixValue.substring(6) : null;
++
++  if (!isPathPrefixRegex && /[\^$*+?[\]{}|()]/.test(pathPrefixValue)) {
++    logger.warn(
++      'Path prefix "{0}" contains regex characters but missing "regex:" prefix',
++      pathPrefixValue
++    );
+   }
++
++  var pathPrefixRegex = null;
++  if (isPathPrefixRegex) {
++    try {
++      pathPrefixRegex = new RegExp(pathPrefixPattern);
++    } catch (e) {
++      logger.error('Invalid path prefix regex: {0}, error: {1}', pathPrefixPattern, e.message);
++    }
++  }
++
++  // site-preferences.xml defines `superpilotSiteMapSuffix` (capital M); fall back to
++  // `superpilotSitemapSuffix` for backwards compatibility with any custom metadata.
++  var sitemapSuffix =
++    site.getCustomPreferenceValue('superpilotSiteMapSuffix') ||
++    site.getCustomPreferenceValue('superpilotSitemapSuffix') ||
++    'pages';
++
++  return {
++    ENABLED: isEnabled,
++    PATH_PREFIX: pathPrefixValue,
++    isPathPrefixRegex: isPathPrefixRegex,
++    pathPrefixRegex: pathPrefixRegex,
++    SITEMAP_SUFFIX: sitemapSuffix,
++    CACHE_TIME: site.getCustomPreferenceValue('superpilotCacheTime') || null,
++  };
+ }
+ 
+ /**
+- * Check if a path matches the configured path prefix.
++ * Check if a path matches the configured path prefix without over-matching sibling paths
++ * (for example, `/landing-shoes` when the prefix is `/landing`) or dot-traversal payloads.
+  * @param {string} path - The request path to check.
+  * @returns {boolean} True if the path matches.
+  */
+ function matchesPathPrefix(path) {
+-  if (isPathPrefixRegex) {
+-    // Regex mode - if regex failed to compile, nothing matches
+-    return pathPrefixRegex ? pathPrefixRegex.test(path) : false;
++  var pathname = stripQuery(path);
++  if (!pathname || hasDotTraversal(pathname)) {
++    return false;
++  }
++  var current = getSiteConfig();
++  if (current.isPathPrefixRegex) {
++    return current.pathPrefixRegex ? current.pathPrefixRegex.test(pathname) : false;
++  }
++  var normalizedPrefix = current.PATH_PREFIX.replace(/\/+$/, '') || '/';
++  if (normalizedPrefix === '/') {
++    return pathname.indexOf('/') === 0;
+   }
+-  // String prefix match
+-  return path.indexOf(pathPrefixValue) === 0;
++  return pathname === normalizedPrefix || pathname.indexOf(normalizedPrefix + '/') === 0;
+ }
+ 
+-module.exports = {
+-  // Disable cartridge.
+-  ENABLED: isEnabled,
+-  // Path prefix rawvalue.
+-  PATH_PREFIX: pathPrefixValue,
+-  // Function to check if a path matches the prefix
++var exported = {
++  getSiteConfig: getSiteConfig,
++  stripQuery: stripQuery,
+   matchesPathPrefix: matchesPathPrefix,
+-  // Sitemap suffix - results in /sitemap-{suffix}.xml (default: pages -> /sitemap-pages.xml)
+-  SITEMAP_SUFFIX: site.getCustomPreferenceValue('superpilotSitemapSuffix') || 'pages',
+-  // Cache time in seconds for successful responses. Set to null to disable caching.
+-  CACHE_TIME: site.getCustomPreferenceValue('superpilotCacheTime') || null,
+ };
++
++Object.defineProperties(exported, {
++  ENABLED: {
++    enumerable: true,
++    get: function () {
++      return getSiteConfig().ENABLED;
++    },
++  },
++  PATH_PREFIX: {
++    enumerable: true,
++    get: function () {
++      return getSiteConfig().PATH_PREFIX;
++    },
++  },
++  SITEMAP_SUFFIX: {
++    enumerable: true,
++    get: function () {
++      return getSiteConfig().SITEMAP_SUFFIX;
++    },
++  },
++  CACHE_TIME: {
++    enumerable: true,
++    get: function () {
++      return getSiteConfig().CACHE_TIME;
++    },
++  },
++});
++
++module.exports = exported;
+diff --git a/cartridges/plugin_superpilot/cartridge/scripts/superpilot/jobs/importSitemap.js b/cartridges/plugin_superpilot/cartridge/scripts/superpilot/jobs/importSitemap.js
+index 17b98dc..47e253f 100644
+--- a/cartridges/plugin_superpilot/cartridge/scripts/superpilot/jobs/importSitemap.js
++++ b/cartridges/plugin_superpilot/cartridge/scripts/superpilot/jobs/importSitemap.js
+@@ -88,7 +88,7 @@ function execute(params, _stepExecution) {
+     // 3. Register sitemap with SitemapMgr (overwrites if exists)
+     try {
+       SitemapMgr.addCustomSitemapFile(hostname, tempFile);
+-      log.info('Registered sitemap: hostname={0}', hostname, tempFile.fullPath);
++      log.info('Registered sitemap: hostname={0}, file={1}', hostname, tempFile.fullPath);
+     } catch (addError) {
+       log.error('Error registering sitemap: message={0}', addError.message);
+       return new Status(Status.ERROR, 'ERROR', addError.message);
+diff --git a/cartridges/plugin_superpilot/cartridge/scripts/superpilot/proxy.js b/cartridges/plugin_superpilot/cartridge/scripts/superpilot/proxy.js
+index 7f1f8ba..b49cac4 100644
+--- a/cartridges/plugin_superpilot/cartridge/scripts/superpilot/proxy.js
++++ b/cartridges/plugin_superpilot/cartridge/scripts/superpilot/proxy.js
+@@ -217,7 +217,9 @@ function fetch(path) {
+   });
+ 
+   const serviceCredentials = service.getConfiguration().getCredential();
+-  const url = serviceCredentials.getURL() + path;
++  const baseUrl = String(serviceCredentials.getURL() || '').replace(/\/+$/, '');
++  const safePath = '/' + String(path || '').replace(/^\/+/, '');
++  const url = baseUrl + safePath;
+   service.setURL(url);
+ 
+   const result = service.call();
