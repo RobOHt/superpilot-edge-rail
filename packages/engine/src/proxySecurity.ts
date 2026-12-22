@@ -142,7 +142,7 @@ export function auditProxyUrl(remotePath: string, origin: string, hasCustomSecre
         headEscapedOrigin = new URL(headUrl).origin !== expectedOrigin;
       }
     } catch (err) {
-      headError = err instanceof Error ? err.message : String(err);
+      headError = err instanceof TypeError ? 'Invalid URL' : err instanceof Error ? err.message : String(err);
     }
   } else {
     headError = 'SUPERPILOT_ORIGIN must be an https:// URL';

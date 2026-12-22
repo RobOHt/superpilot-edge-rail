@@ -29,11 +29,11 @@ interface TabDefinition {
 
 const TABS: TabDefinition[] = [
   { id: 'security', label: 'Edge Security X-Ray', badge: '@superpilot/pages', icon: ShieldAlert },
-  { id: 'sfcc', label: 'SFCC Cartridge Verifier', badge: 'plugin_superpilot', icon: Server },
-  { id: 'storefront', label: 'Live Storefront Audit', badge: '3 Live Captures', icon: Globe },
-  { id: 'proofreader', label: 'MCP Proof Reader', badge: 'Publish Gate', icon: FileSearch },
-  { id: 'aeo', label: 'AEO & terms_checkStats', badge: '4 Engines', icon: Activity },
-  { id: 'parity', label: 'Parity, Patches & MCP', badge: '60/60 + 2 Diffs', icon: FileDiff },
+  { id: 'sfcc', label: 'SFCC Cartridge', badge: 'plugin_superpilot', icon: Server },
+  { id: 'storefront', label: 'Live Storefront Audit', badge: '3 Live', icon: Globe },
+  { id: 'proofreader', label: 'MCP Proof Reader', badge: 'Gate', icon: FileSearch },
+  { id: 'aeo', label: 'AEO & Stats', badge: '4 Engines', icon: Activity },
+  { id: 'parity', label: 'Parity & Patches', badge: '60/60', icon: FileDiff },
 ];
 
 export default function App() {
@@ -86,8 +86,7 @@ export default function App() {
             <div className="brand-text">
               <h1 className="brand-title">Superpilot Edge &amp; AEO Preflight Rail</h1>
               <p className="brand-subtitle">
-                HEAD-vs-Patched reverse-proxy security, SFCC cartridge verification, live storefront audit, and MCP
-                Proof Reader preflight for Superpilot Labs
+                Edge proxy security, SFCC cartridge verifier, live storefront audit &amp; MCP Proof Reader for Superpilot
               </p>
             </div>
           </div>
